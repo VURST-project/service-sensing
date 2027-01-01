@@ -4,5 +4,6 @@
     "Vurst.PluginSdk",
     "Mediapipe.Runtime"
   ],
-  "autoReferenced": true
+  "autoReferenced": true,
+  "allowUnsafeCode": true
 }
