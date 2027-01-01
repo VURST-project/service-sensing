@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using Unity.Collections;
+using Unity.Collections.LowLevel.Unsafe;
 using Mediapipe;
 using Mediapipe.Tasks.Core;
 using Mediapipe.Tasks.Vision.Core;
@@ -16,16 +17,22 @@ namespace Vurst.Sensing
     public sealed class MediaPipeSensingService : ISensingService
     {
         readonly string _faceModel, _handModel;
+        readonly int _maxInputEdge;
         readonly ServicePipeline<SensingFrame> _pipeline;
         FaceLandmarker _face;
         HandLandmarker _hands;
         long _lastSequence = -1, _lastMillis = -1;
         bool _disposed;
+        NativeArray<byte> _pixels;
         public ServiceDescriptor Descriptor { get; } = new ServiceDescriptor("vurst.sensing.mediapipe",
             new Version(0,1,0), new Version(0,1,0), "sensing.face-hands");
         public bool IsRunning => !_disposed && _face != null && _hands != null;
-        public MediaPipeSensingService(string faceModel, string handModel, ServicePipeline<SensingFrame> pipeline = null)
+        public MediaPipeSensingService(string faceModel,string handModel,ServicePipeline<SensingFrame> pipeline=null)
+            : this(faceModel,handModel,pipeline,0) {}
+        public MediaPipeSensingService(string faceModel,string handModel,ServicePipeline<SensingFrame> pipeline,int maxInputEdge)
         {
+            if(maxInputEdge<0||maxInputEdge>8192)throw new ArgumentOutOfRangeException(nameof(maxInputEdge));
+            _maxInputEdge=maxInputEdge;
             _faceModel = faceModel ?? throw new ArgumentNullException(nameof(faceModel));
             _handModel = handModel ?? throw new ArgumentNullException(nameof(handModel));
             _pipeline = pipeline ?? new ServicePipeline<SensingFrame>(
@@ -56,32 +63,28 @@ namespace Vurst.Sensing
             if (millis <= _lastMillis) millis = checked(_lastMillis + 1);
             int w = input.Width, h = input.Height;
             bool swap = input.RotationDegrees == 90 || input.RotationDegrees == 270;
-            int ow = swap ? h : w, oh = swap ? w : h;
-            using var pixelBuffer = new NativeArray<byte>(checked(w*h*4),Allocator.Persistent,NativeArrayOptions.UninitializedMemory);
-            var pixels = pixelBuffer;
-            var rgba = input.Rgba;
-            for (int y=0;y<h;y++)
-            for (int x=0;x<w;x++)
+            int ow=swap?h:w,oh=swap?w:h;
+            int longEdge=Math.Max(ow,oh);
+            if(_maxInputEdge>0&&longEdge>_maxInputEdge)
             {
-                int sx=x, sy=input.VerticallyMirrored ? y : h-1-y;
-                int dx=x, dy=y;
-                switch(input.RotationDegrees)
-                {
-                    case 90: dx=h-1-y; dy=x; break;
-                    case 180: dx=w-1-x; dy=h-1-y; break;
-                    case 270: dx=y; dy=w-1-x; break;
-                }
-                int a=(sy*w+sx)*4, b=(dy*ow+dx)*4;
-                for(int c=0;c<4;c++) pixels[b+c]=rgba[a+c];
+                ow=Math.Max(1,(int)((long)ow*_maxInputEdge/longEdge));
+                oh=Math.Max(1,(int)((long)oh*_maxInputEdge/longEdge));
             }
+            int length=checked(ow*oh*4);
+            if(!_pixels.IsCreated||_pixels.Length!=length)
+            {
+                if(_pixels.IsCreated)_pixels.Dispose();
+                _pixels=new NativeArray<byte>(length,Allocator.Persistent,NativeArrayOptions.UninitializedMemory);
+            }
+            CopyUpright(input,_pixels,ow,oh);
 
             // Mark input consumed before native execution. If a graph faults, restart it before another session.
             _lastSequence = input.Sequence; _lastMillis = millis;
             try
             {
-                using var faceImage = new Image(ImageFormat.Types.Format.Srgba,ow,oh,ow*4,pixels);
+                using var faceImage = new Image(ImageFormat.Types.Format.Srgba,ow,oh,ow*4,_pixels);
                 var face = _face.DetectForVideo(faceImage,millis);
-                using var handImage = new Image(ImageFormat.Types.Format.Srgba,ow,oh,ow*4,pixels);
+                using var handImage = new Image(ImageFormat.Types.Format.Srgba,ow,oh,ow*4,_pixels);
                 var hands = _hands.DetectForVideo(handImage,millis);
                 var facePoints = new List<SensingPoint>();
                 var expressions = new Dictionary<string,float>(StringComparer.Ordinal);
@@ -112,6 +115,53 @@ namespace Vurst.Sensing
             }
             catch { Stop(); throw; }
         }
+        static unsafe void CopyUpright(CameraFrame input,NativeArray<byte> pixels,int outputWidth,int outputHeight)
+        {
+            var destination=new Span<byte>(NativeArrayUnsafeUtility.GetUnsafePtr(pixels),pixels.Length);
+            var rgba=input.Rgba;
+            int w=input.Width,h=input.Height;
+            bool swap=input.RotationDegrees==90||input.RotationDegrees==270;
+            int fullWidth=swap?h:w,fullHeight=swap?w:h;
+            if(outputWidth!=fullWidth||outputHeight!=fullHeight)
+            {
+                for(int y=0;y<outputHeight;y++)
+                for(int x=0;x<outputWidth;x++)
+                {
+                    int dx=x*fullWidth/outputWidth,dy=y*fullHeight/outputHeight;
+                    int sx=dx,sy=dy;
+                    switch(input.RotationDegrees)
+                    {
+                        case 90:sx=dy;sy=h-1-dx;break;
+                        case 180:sx=w-1-dx;sy=h-1-dy;break;
+                        case 270:sx=w-1-dy;sy=dx;break;
+                    }
+                    sy=input.VerticallyMirrored?sy:h-1-sy;
+                    rgba.Slice((sy*w+sx)*4,4).CopyTo(destination.Slice((y*outputWidth+x)*4,4));
+                }
+                return;
+            }
+            // Common webcam orientation: one contiguous row copy rather than one managed loop per pixel.
+            if(input.RotationDegrees==0)
+            {
+                int stride=w*4;
+                if(input.VerticallyMirrored){rgba.CopyTo(destination);return;}
+                for(int y=0;y<h;y++)rgba.Slice((h-1-y)*stride,stride).CopyTo(destination.Slice(y*stride,stride));
+                return;
+            }
+            for(int y=0;y<h;y++)
+            for(int x=0;x<w;x++)
+            {
+                int sy=input.VerticallyMirrored?y:h-1-y,dx=x,dy=y;
+                switch(input.RotationDegrees)
+                {
+                    case 90:dx=h-1-y;dy=x;break;
+                    case 180:dx=w-1-x;dy=h-1-y;break;
+                    case 270:dx=y;dy=w-1-x;break;
+                }
+                int a=(sy*w+x)*4,b=(dy*outputWidth+dx)*4;
+                rgba.Slice(a,4).CopyTo(destination.Slice(b,4));
+            }
+        }
         public void Stop()
         {
             try { _face?.Close(); }
@@ -119,7 +169,7 @@ namespace Vurst.Sensing
             {
                 _face=null;
                 try { _hands?.Close(); }
-                finally { _hands=null; _lastSequence=-1; _lastMillis=-1; }
+                finally { _hands=null; if(_pixels.IsCreated)_pixels.Dispose(); _pixels=default; _lastSequence=-1; _lastMillis=-1; }
             }
         }
         public void Dispose() { if(_disposed)return; try { Stop(); } finally { _disposed=true; } }
