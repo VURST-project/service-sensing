@@ -1,0 +1,14 @@
+{
+  "name": "com.vurst.service-sensing",
+  "version": "0.1.0-preview.1",
+  "displayName": "VURST Sensing Service",
+  "description": "Local MediaPipe face and hand inference for VURST.",
+  "unity": "6000.0",
+  "dependencies": {
+    "com.vurst.plugin-sdk": "0.1.0-preview.3",
+    "com.github.homuler.mediapipe": "0.16.3",
+    "com.unity.modules.assetbundle": "1.0.0",
+    "com.unity.modules.imageconversion": "1.0.0"
+  },
+  "license": "MIT"
+}

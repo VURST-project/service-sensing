@@ -1,0 +1,8 @@
+{
+  "name": "Vurst.Sensing",
+  "references": [
+    "Vurst.PluginSdk",
+    "Mediapipe.Runtime"
+  ],
+  "autoReferenced": true
+}

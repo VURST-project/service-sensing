@@ -1,0 +1,23 @@
+# VURST Sensing Service
+
+<img src="brand/icon.png" width="96" alt="VURST logo">
+
+MediaPipeによるローカル顔・手検出の実験用Unity UPMサービス。カメラのスナップショットを明示的に受け取り、SDKの不変なSensingFrame（顔1人、表情スコア、最大2つの手）を返す。未検出は正常な結果。カメラの制御、画像保存・送信は行わない。
+
+## 実モデル検証
+
+Windows x64、Unity 6000.3.6f1、MediaPipeUnityPlugin 0.16.3、CPU。
+
+```powershell
+./scripts/verify-native.ps1 -UnityPath "<Unity.exeのパス>"
+```
+
+公式のUPM・モデル・検証用画像をリポジトリ外に取得し、SHA-256を検証して独立したUnityプロジェクトでテストする。インターネット接続と有効なUnity Editorが必要。未開始・重複入力・停止・未検出・顔と手の検出を確認する。カメラとマイクは起動せず、取得物は再配布しない。
+
+組み込み時はSDKと本パッケージ、MediaPipeのUPM tarballを追加し、モデルパスを明示する。呼び出し側で処理順序と実行頻度を管理する。この版は呼び出しスレッド上の同期CPU推論。入力は既存Unityカメラドライバーの下から上へのRGBA8行順を前提とし、上下反転と右回り回転を補正する。他のドライバーはこの形式に変換する。左右手の分類はプロバイダーの出力で、アバター向けの校正は未実施。
+
+本体へのリアルタイム接続、頭部姿勢、アバターの骨格対応、実機カメラ検証、バックグラウンド推論、性能目標は未対応。
+
+## ライセンス
+
+VURST独自コードはMIT。MediaPipeUnityPlugin、モデル、検証用画像は別の上流依存物であり、それぞれの条件に従う。[MediaPipeUnityPlugin](https://github.com/homuler/MediaPipeUnityPlugin)・[Face Landmarker](https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker)・[Hand Landmarker](https://ai.google.dev/edge/mediapipe/solutions/vision/hand_landmarker)を参照。
