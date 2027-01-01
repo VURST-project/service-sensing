@@ -21,3 +21,9 @@ Windows x64、Unity 6000.3.6f1、MediaPipeUnityPlugin 0.16.3、CPU。
 ## ライセンス
 
 VURST独自コードはMIT。MediaPipeUnityPlugin、モデル、検証用画像は別の上流依存物であり、それぞれの条件に従う。[MediaPipeUnityPlugin](https://github.com/homuler/MediaPipeUnityPlugin)・[Face Landmarker](https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker)・[Hand Landmarker](https://ai.google.dev/edge/mediapipe/solutions/vision/hand_landmarker)を参照。
+
+## 任意の顔向き・視線チャンネル
+
+`SensingFrame.HeadRotation` は正面の顔から正立カメラ座標への単位クォータニオン（+X 画像右、+Y 画像上、+Z カメラ側）で、実空間の設置補正は含みません。`LeftEyeGaze` / `RightEyeGaze` は左右の目（人物基準）ごとの相対視線の手掛かりです。正面では X が画像右、Y が上で、値域は [-1, 1] です。絶対視線角や信頼度ではありません。未取得チャンネルは 0 ではなく null、顔未検出時はすべて null です。従来のフレームコンストラクターも利用できます。
+
+MediaPipe プロバイダーは Unity ラッパーが Z 軸反転した変換行列を戻し、不正な基底を除外してスケールを取り除きます。相対視線はそれぞれの目の内外・上下のブレンドシェイプから求めます。行列がなかったり視線チャンネルが不完全な場合は null のままです。設置補正、正面基準の調整、モデルのリグへの反映は呼び出し側の責務です。

@@ -27,7 +27,7 @@ $null = Get-VerifiedAsset 'thumb_up.jpg' 'https://storage.googleapis.com/mediapi
 $project = Join-Path $env:TEMP ('vurst-sensing-validation-' + [guid]::NewGuid().ToString('N'))
 foreach($dir in @('Packages','ProjectSettings','Assets\Editor')) { New-Item -Force -ItemType Directory (Join-Path $project $dir) | Out-Null }
 $deps = [ordered]@{
-    'com.vurst.plugin-sdk' = 'https://github.com/VURST-project/plugin-sdk.git#6a9dd5c13bf0e1e214c788bfe0276c5241035e2d'
+    'com.vurst.plugin-sdk' = 'https://github.com/VURST-project/plugin-sdk.git#8f46692c4a4fc57e2986aa18211ad4b2fd283805'
     'com.vurst.service-sensing' = 'file:' + $packagePath.Replace('\','/')
     'com.github.homuler.mediapipe' = 'file:' + $tar.Replace('\','/')
     'com.unity.ugui' = '2.0.0'

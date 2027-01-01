@@ -47,7 +47,7 @@ namespace Vurst.Sensing
             {
                 _face = FaceLandmarker.CreateFromOptions(new FaceLandmarkerOptions(
                     new BaseOptions(modelAssetBuffer: File.ReadAllBytes(_faceModel)),
-                    runningMode: RunningMode.VIDEO, numFaces:1, outputFaceBlendshapes:true));
+                    runningMode: RunningMode.VIDEO, numFaces:1, outputFaceBlendshapes:true, outputFaceTransformationMatrixes:true));
                 _hands = HandLandmarker.CreateFromOptions(new HandLandmarkerOptions(
                     new BaseOptions(modelAssetBuffer: File.ReadAllBytes(_handModel)),
                     runningMode: RunningMode.VIDEO, numHands:2));
@@ -110,7 +110,11 @@ namespace Vurst.Sensing
                         }
                         handPoints.Add(new SensedHand(side,score,points));
                     }
-                result=_pipeline.Execute(new SensingFrame(input.Sequence,input.TimestampSeconds,facePoints,expressions,handPoints));
+                var head = facePoints.Count > 0 && face.facialTransformationMatrixes != null && face.facialTransformationMatrixes.Count > 0
+                    ? MediaPipeFaceChannels.HeadRotation(face.facialTransformationMatrixes[0]) : null;
+                var leftGaze = facePoints.Count > 0 ? MediaPipeFaceChannels.EyeGaze(expressions, true) : null;
+                var rightGaze = facePoints.Count > 0 ? MediaPipeFaceChannels.EyeGaze(expressions, false) : null;
+                result=_pipeline.Execute(new SensingFrame(input.Sequence,input.TimestampSeconds,facePoints,expressions,handPoints,head,leftGaze,rightGaze));
                 return result != null;
             }
             catch { Stop(); throw; }

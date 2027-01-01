@@ -23,3 +23,9 @@ Not implemented here: real-time host integration, head pose, avatar rig mapping,
 ## License
 
 Original VURST code: MIT. MediaPipeUnityPlugin and model/test assets remain separate upstream dependencies governed by their own terms. See [MediaPipeUnityPlugin](https://github.com/homuler/MediaPipeUnityPlugin), [Face Landmarker](https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker), and [Hand Landmarker](https://ai.google.dev/edge/mediapipe/solutions/vision/hand_landmarker).
+
+## Optional face orientation and gaze
+
+`SensingFrame.HeadRotation` is a normalized quaternion from the neutral face basis to upright camera space (+X image right, +Y image up, +Z toward the camera), with no world calibration applied. `LeftEyeGaze` and `RightEyeGaze` are independent optional relative gaze cues (anatomical eyes; X right and Y up for a frontal neutral head; values in [-1, 1]). They are not absolute gaze angles or confidence values. A missing channel is null, not zero. No-face frames contain none of these channels. Legacy frame construction is unchanged.
+
+The MediaPipe provider converts its canonical-face transformation matrix back from the Unity wrapper’s Z-reflected basis, rejects invalid/non-rigid bases, and removes scale. Relative gaze is derived independently from each eye’s in/out and up/down blendshape pairs. Missing matrices or incomplete gaze channels stay null. Camera placement, neutral calibration and mapping to a particular avatar rig are caller concerns.
