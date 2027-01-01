@@ -38,6 +38,13 @@ public static class SensingSmoke
             } finally{UnityEngine.Object.DestroyImmediate(tex);}
         }
         service.Stop(); if(service.IsRunning)throw new Exception("Stop failed");
+        System.Threading.Tasks.Task.Run(() =>
+        {
+            using var worker=new MediaPipeSensingService(Path.Combine(cache,"face_landmarker.task"),Path.Combine(cache,"hand_landmarker.task"));
+            if(!worker.TryStart()||!worker.TryProcess(new CameraFrame(256,256,0,false,1,1,bytes),out var sample)||sample.HasFace)
+                throw new Exception("Background inference failed");
+        }).GetAwaiter().GetResult();
+        Debug.Log("VURST_SENSING_WORKER_PASS");
         Debug.Log("VURST_SENSING_PASS");
     }
 }

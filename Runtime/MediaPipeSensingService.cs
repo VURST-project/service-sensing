@@ -57,7 +57,7 @@ namespace Vurst.Sensing
             int w = input.Width, h = input.Height;
             bool swap = input.RotationDegrees == 90 || input.RotationDegrees == 270;
             int ow = swap ? h : w, oh = swap ? w : h;
-            using var pixelBuffer = new NativeArray<byte>(checked(w*h*4),Allocator.Temp);
+            using var pixelBuffer = new NativeArray<byte>(checked(w*h*4),Allocator.Persistent,NativeArrayOptions.UninitializedMemory);
             var pixels = pixelBuffer;
             var rgba = input.Rgba;
             for (int y=0;y<h;y++)
