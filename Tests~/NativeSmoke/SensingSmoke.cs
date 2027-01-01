@@ -17,7 +17,7 @@ public static class SensingSmoke
         if(!service.TryStart())throw new Exception("Model startup failed");
         var bytes=new byte[256*256*4];
         for(int i=3;i<bytes.Length;i+=4)bytes[i]=255;
-        if(!service.TryProcess(new CameraFrame(256,256,0,false,1,1,bytes),out var empty) || empty.HasFace || empty.Hands.Count!=0)
+        if(!service.TryProcess(new CameraFrame(256,256,0,false,1,1,bytes),out var empty) || empty.HasFace || empty.Hands.Count!=0 || empty.HasBody)
             throw new Exception("Blank image not handled");
         if(service.TryProcess(new CameraFrame(256,256,0,false,1,1,bytes),out _))throw new Exception("Duplicate frame accepted");
         long seq=2;
@@ -55,7 +55,64 @@ public static class SensingSmoke
                 throw new Exception("Stale background face channels");
         }).GetAwaiter().GetResult();
         Debug.Log("VURST_SENSING_WORKER_PASS");
+        VerifyBody(cache,bytes);
+
         Debug.Log("VURST_SENSING_PASS");
+    }
+
+    static void VerifyBody(string cache,byte[] blank)
+    {
+        string faceModel=Path.Combine(cache,"face_landmarker.task"),handModel=Path.Combine(cache,"hand_landmarker.task");
+        string poseModel=Path.Combine(cache,"pose_landmarker_lite.task");
+        using(var missing=new MediaPipeSensingService(faceModel,handModel,null,640,poseModel+".missing"))
+            if(missing.TryStart()||missing.IsRunning)throw new Exception("Explicit missing pose model started");
+        var tex=new Texture2D(2,2,TextureFormat.RGBA32,false);
+        CameraFrame fixture;
+        try
+        {
+            if(!ImageConversion.LoadImage(tex,File.ReadAllBytes(Path.Combine(cache,"pose.jpg"))))throw new Exception("Cannot load body fixture");
+            var colors=tex.GetPixels32();var rgba=new byte[colors.Length*4];
+            for(int i=0;i<colors.Length;i++){var c=colors[i];rgba[i*4]=c.r;rgba[i*4+1]=c.g;rgba[i*4+2]=c.b;rgba[i*4+3]=c.a;}
+            fixture=new CameraFrame(tex.width,tex.height,0,false,2,2,rgba);
+        }
+        finally{UnityEngine.Object.DestroyImmediate(tex);}
+        System.Threading.Tasks.Task.Run(()=>
+        {
+            // Real native graphs on the same serialized worker/thread as the host.
+            using var body=new MediaPipeSensingService(faceModel,handModel,null,640,poseModel);
+            if(!body.TryStart()||!body.IsRunning)throw new Exception("Pose startup failed");
+            if(!body.TryProcess(new CameraFrame(256,256,0,false,1,1,blank),out var empty)||empty.HasBody)
+                throw new Exception("Blank unexpectedly detected body");
+            if(!body.TryProcess(fixture,out var result)||!result.HasBody||
+                result.Body.ImageLandmarks.Count!=33||result.Body.WorldLandmarks.Count!=33||
+                result.Sequence!=fixture.Sequence||result.TimestampSeconds!=fixture.TimestampSeconds)
+                throw new Exception("Full-body fixture missing synchronized 33-point result");
+            var image=result.Body.ImageLandmarks;var world=result.Body.WorldLandmarks;
+            SensingBodyPoint I(BodyLandmark index)=>image[(int)index];
+            SensingBodyPoint W(BodyLandmark index)=>world[(int)index];
+            if(!I(BodyLandmark.LeftShoulder).Visibility.HasValue||I(BodyLandmark.LeftShoulder).Visibility.Value<.5f||
+                !I(BodyLandmark.RightHip).Presence.HasValue||I(BodyLandmark.RightHip).Presence.Value<.5f||
+                I(BodyLandmark.Nose).Point.Y>=I(BodyLandmark.LeftHip).Point.Y||
+                Math.Abs(I(BodyLandmark.LeftWrist).Point.X-I(BodyLandmark.RightWrist).Point.X)<.25f)
+                throw new Exception("Image body coordinates or confidence inconsistent with fixture");
+            var leftHip=W(BodyLandmark.LeftHip).Point;var rightHip=W(BodyLandmark.RightHip).Point;
+            var hipCenter=new Vector3((leftHip.X+rightHip.X)*.5f,(leftHip.Y+rightHip.Y)*.5f,(leftHip.Z+rightHip.Z)*.5f);
+            if(hipCenter.magnitude>.15f || W(BodyLandmark.LeftShoulder).Point.Y>=leftHip.Y ||
+                W(BodyLandmark.RightAnkle).Point.Y<=rightHip.Y)
+                throw new Exception("World body origin or vertical axes inconsistent with fixture");
+            Debug.Log($"VURST_SENSING_BODY_FIXTURE image={image.Count} world={world.Count} shoulderVisibility={I(BodyLandmark.LeftShoulder).Visibility:F3} hipCenter={hipCenter.magnitude:F3}");
+            if(body.TryProcess(fixture,out _))throw new Exception("Pose duplicate frame accepted");
+            if(!body.TryProcess(new CameraFrame(256,256,0,false,3,3,blank),out var cleared)||cleared.HasBody)
+                throw new Exception("Stale pose after blank");
+            body.Stop();if(body.IsRunning)throw new Exception("Pose stop failed");
+            if(!body.TryStart()||!body.TryProcess(fixture,out var restarted)||!restarted.HasBody)
+                throw new Exception("Pose restart failed");
+            body.Stop();
+            using var legacy=new MediaPipeSensingService(faceModel,handModel,null,640);
+            if(!legacy.TryStart()||!legacy.TryProcess(fixture,out var disabled)||disabled.HasBody)
+                throw new Exception("Legacy provider enabled body implicitly");
+        }).GetAwaiter().GetResult();
+        Debug.Log("VURST_SENSING_BODY_PASS");
     }
 
     static void VerifyPortrait(SensingFrame result)
