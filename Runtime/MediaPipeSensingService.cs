@@ -8,6 +8,7 @@ using Mediapipe.Tasks.Core;
 using Mediapipe.Tasks.Vision.Core;
 using Mediapipe.Tasks.Vision.FaceLandmarker;
 using Mediapipe.Tasks.Vision.HandLandmarker;
+using Mediapipe.Tasks.Vision.PoseLandmarker;
 using Vurst.PluginSdk;
 
 namespace Vurst.Sensing
@@ -16,25 +17,30 @@ namespace Vurst.Sensing
     /// Input follows Unity camera-driver bottom-up row ordering. No device access or media retention.</summary>
     public sealed class MediaPipeSensingService : ISensingService
     {
-        readonly string _faceModel, _handModel;
+        readonly string _faceModel, _handModel, _poseModel;
         readonly int _maxInputEdge;
         readonly ServicePipeline<SensingFrame> _pipeline;
         FaceLandmarker _face;
         HandLandmarker _hands;
+        PoseLandmarker _pose;
         long _lastSequence = -1, _lastMillis = -1;
         bool _disposed;
         NativeArray<byte> _pixels;
         public ServiceDescriptor Descriptor { get; } = new ServiceDescriptor("vurst.sensing.mediapipe",
             new Version(0,1,0), new Version(0,1,0), "sensing.face-hands");
-        public bool IsRunning => !_disposed && _face != null && _hands != null;
+        public bool IsRunning => !_disposed && _face != null && _hands != null && (_poseModel == null || _pose != null);
         public MediaPipeSensingService(string faceModel,string handModel,ServicePipeline<SensingFrame> pipeline=null)
             : this(faceModel,handModel,pipeline,0) {}
         public MediaPipeSensingService(string faceModel,string handModel,ServicePipeline<SensingFrame> pipeline,int maxInputEdge)
+            : this(faceModel,handModel,pipeline,maxInputEdge,null) {}
+        /// <summary>Supply an explicit Pose Landmarker model to enable optional body inference. Null leaves it disabled.</summary>
+        public MediaPipeSensingService(string faceModel,string handModel,ServicePipeline<SensingFrame> pipeline,int maxInputEdge,string poseModelPath)
         {
             if(maxInputEdge<0||maxInputEdge>8192)throw new ArgumentOutOfRangeException(nameof(maxInputEdge));
             _maxInputEdge=maxInputEdge;
             _faceModel = faceModel ?? throw new ArgumentNullException(nameof(faceModel));
             _handModel = handModel ?? throw new ArgumentNullException(nameof(handModel));
+            _poseModel = poseModelPath;
             _pipeline = pipeline ?? new ServicePipeline<SensingFrame>(
                 new[]{new PipelineStage<SensingFrame>("passthrough", frame => frame)});
         }
@@ -42,7 +48,7 @@ namespace Vurst.Sensing
         {
             if (_disposed) throw new ObjectDisposedException(nameof(MediaPipeSensingService));
             if (IsRunning) return true;
-            if (!File.Exists(_faceModel) || !File.Exists(_handModel)) return false;
+            if (!File.Exists(_faceModel) || !File.Exists(_handModel) || (_poseModel!=null&&!File.Exists(_poseModel))) return false;
             try
             {
                 _face = FaceLandmarker.CreateFromOptions(new FaceLandmarkerOptions(
@@ -51,6 +57,10 @@ namespace Vurst.Sensing
                 _hands = HandLandmarker.CreateFromOptions(new HandLandmarkerOptions(
                     new BaseOptions(modelAssetBuffer: File.ReadAllBytes(_handModel)),
                     runningMode: RunningMode.VIDEO, numHands:2));
+                if(_poseModel!=null)
+                    _pose=PoseLandmarker.CreateFromOptions(new PoseLandmarkerOptions(
+                        new BaseOptions(modelAssetBuffer:File.ReadAllBytes(_poseModel)),
+                        runningMode:RunningMode.VIDEO,numPoses:1,outputSegmentationMasks:false));
                 return true;
             }
             catch { Stop(); throw; }
@@ -114,11 +124,40 @@ namespace Vurst.Sensing
                     ? MediaPipeFaceChannels.HeadRotation(face.facialTransformationMatrixes[0]) : null;
                 var leftGaze = facePoints.Count > 0 ? MediaPipeFaceChannels.EyeGaze(expressions, true) : null;
                 var rightGaze = facePoints.Count > 0 ? MediaPipeFaceChannels.EyeGaze(expressions, false) : null;
-                result=_pipeline.Execute(new SensingFrame(input.Sequence,input.TimestampSeconds,facePoints,expressions,handPoints,head,leftGaze,rightGaze));
+                SensedBody body=null;
+                if(_pose!=null)
+                {
+                    using var poseImage = new Image(ImageFormat.Types.Format.Srgba,ow,oh,ow*4,_pixels);
+                    body=CopyBody(_pose.DetectForVideo(poseImage,millis));
+                }
+                result=_pipeline.Execute(new SensingFrame(input.Sequence,input.TimestampSeconds,facePoints,expressions,handPoints,head,leftGaze,rightGaze,body));
                 return result != null;
             }
             catch { Stop(); throw; }
         }
+        // The upstream result is hip-centered metric world coordinates with depth away from the
+        // camera. Both sets retain the upright image's orientation and anatomical index order.
+        static SensedBody CopyBody(PoseLandmarkerResult result)
+        {
+            if(result.poseLandmarks==null||result.poseWorldLandmarks==null||
+                result.poseLandmarks.Count==0||result.poseWorldLandmarks.Count==0)return null;
+            var image=result.poseLandmarks[0].landmarks;
+            var world=result.poseWorldLandmarks[0].landmarks;
+            if(image==null||world==null||image.Count!=SensedBody.LandmarkCount||world.Count!=SensedBody.LandmarkCount)return null;
+            var imagePoints=new SensingBodyPoint[SensedBody.LandmarkCount];
+            var worldPoints=new SensingBodyPoint[SensedBody.LandmarkCount];
+            bool Finite(float v)=>!float.IsNaN(v)&&!float.IsInfinity(v);
+            float? Probability(float? v)=>v.HasValue&&Finite(v.Value)&&v.Value>=0&&v.Value<=1?v:null;
+            for(int i=0;i<SensedBody.LandmarkCount;i++)
+            {
+                var p=image[i];var q=world[i];
+                if(!Finite(p.x)||!Finite(p.y)||!Finite(p.z)||!Finite(q.x)||!Finite(q.y)||!Finite(q.z))return null;
+                imagePoints[i]=new SensingBodyPoint(new SensingPoint(p.x,p.y,p.z),Probability(p.visibility),Probability(p.presence));
+                worldPoints[i]=new SensingBodyPoint(new SensingPoint(q.x,q.y,q.z),Probability(q.visibility),Probability(q.presence));
+            }
+            return new SensedBody(imagePoints,worldPoints);
+        }
+
         static unsafe void CopyUpright(CameraFrame input,NativeArray<byte> pixels,int outputWidth,int outputHeight)
         {
             var destination=new Span<byte>(NativeArrayUnsafeUtility.GetUnsafePtr(pixels),pixels.Length);
@@ -173,7 +212,12 @@ namespace Vurst.Sensing
             {
                 _face=null;
                 try { _hands?.Close(); }
-                finally { _hands=null; if(_pixels.IsCreated)_pixels.Dispose(); _pixels=default; _lastSequence=-1; _lastMillis=-1; }
+                finally
+                {
+                    _hands=null;
+                    try{_pose?.Close();}
+                    finally{_pose=null;if(_pixels.IsCreated)_pixels.Dispose();_pixels=default;_lastSequence=-1;_lastMillis=-1;}
+                }
             }
         }
         public void Dispose() { if(_disposed)return; try { Stop(); } finally { _disposed=true; } }
