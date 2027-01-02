@@ -112,6 +112,28 @@ public static class SensingSmoke
             if(!legacy.TryStart()||!legacy.TryProcess(fixture,out var disabled)||disabled.HasBody)
                 throw new Exception("Legacy provider enabled body implicitly");
         }).GetAwaiter().GetResult();
+        using(var missing=new MediaPipeBodySensingService(poseModel+".missing",640))
+            if(missing.TryStart()||missing.IsRunning)throw new Exception("Pose-only missing model started");
+        var faceTask=System.Threading.Tasks.Task.Run(()=>{
+            using var service=new MediaPipeSensingService(faceModel,handModel,null,640);
+            if(!service.TryStart()||!service.TryProcess(fixture,out var f)||f.HasBody||f.Sequence!=fixture.Sequence)
+                throw new Exception("Face-only input failed");
+            return f;
+        });
+        var poseTask=System.Threading.Tasks.Task.Run(()=>{
+            using var service=new MediaPipeBodySensingService(poseModel,640);
+            if(!service.TryStart()||!service.TryProcess(fixture,out var f)||!f.HasBody||f.HasFace||f.Hands.Count!=0||
+                f.Sequence!=fixture.Sequence||f.TimestampSeconds!=fixture.TimestampSeconds||service.TryProcess(fixture,out _))
+                throw new Exception("Pose-only result failed");
+            service.Stop();
+            if(service.IsRunning||!service.TryStart()||!service.TryProcess(fixture,out var restarted)||!restarted.HasBody)
+                throw new Exception("Pose-only restart failed");
+            if(!service.TryProcess(new CameraFrame(256,256,0,false,3,3,blank),out var clear)||clear.HasBody)
+                throw new Exception("Pose-only stale result");
+            return f;
+        });
+        System.Threading.Tasks.Task.WaitAll(faceTask,poseTask);
+        Debug.Log("VURST_SENSING_BODY_INDEPENDENT_PASS");
         Debug.Log("VURST_SENSING_BODY_PASS");
     }
 
