@@ -31,3 +31,7 @@ MediaPipe プロバイダーは Unity ラッパーが Z 軸反転した変換行
 ## オプションのボディ推論
 
 コンストラクタの第5引数 `poseModelPath` で、顔・手に加えPose Landmarkerを有効化する。[Pose Landmarker](https://ai.google.dev/edge/mediapipe/solutions/vision/pose_landmarker) の公式Liteモデルを使用し、nullなら従来通り無効、指定パスのモデルが存在しない場合は起動失敗となる。CPU推論では同じ正立・必要に応じ縮小した入力とタイムスタンプを使用し、セグメンテーションマスクは取得しない。1人の推定結果から画像と腰中心のメートル座標を各33点、visibility/presence確率があれば返す。欠落・不正な結果では顔と手を維持し、ボディだけをクリアする。単眼による推定であって校正済みの絶対座標ではない。停止・推論失敗時は他のグラフと同様に解放する。
+
+## 独立ボディサービス
+
+顔・手には `MediaPipeSensingService(faceModel, handModel, pipeline, maxInputEdge)`、ボディには `MediaPipeBodySensingService(poseModel, maxInputEdge)` を使います。両方とも既存の `ISensingService` を実装し、個別にグラフ・ピクセル・ライフサイクルを管理します。同じ不変のカメラフレームを共有し、別のカメラは開きません。個別の周期で一つのスレッドに呼び出しを直列化し、片方を停止・再開してももう片方は停止しません。ボディ単独の結果には顔・手が含まれず、診断表示で合成する際はシーケンスと時刻を一致させます。5引数の旧コンストラクターは互換のため残します。
