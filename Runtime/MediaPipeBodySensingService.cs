@@ -58,10 +58,10 @@ namespace Vurst.Sensing
                     if(_pixels.IsCreated)_pixels.Dispose();
                     _pixels=new NativeArray<byte>(length,Allocator.Persistent,NativeArrayOptions.UninitializedMemory);
                 }
-                MediaPipeSensingService.CopyUpright(input,_pixels,w,h);
+                MediaPipeFrameConversion.CopyUpright(input,_pixels,w,h);
                 _lastSequence=input.Sequence;_lastMillis=millis;
                 using var image=new Image(ImageFormat.Types.Format.Srgba,w,h,w*4,_pixels);
-                var body=MediaPipeSensingService.CopyBody(_pose.DetectForVideo(image,millis));
+                var body=MediaPipeFrameConversion.CopyBody(_pose.DetectForVideo(image,millis));
                 result=new SensingFrame(input.Sequence,input.TimestampSeconds,null,null,null,null,null,null,body);
                 return true;
             }catch{Stop();throw;}
