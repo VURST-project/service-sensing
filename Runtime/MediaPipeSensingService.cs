@@ -137,7 +137,7 @@ namespace Vurst.Sensing
         }
         // The upstream result is hip-centered metric world coordinates with depth away from the
         // camera. Both sets retain the upright image's orientation and anatomical index order.
-        static SensedBody CopyBody(PoseLandmarkerResult result)
+        internal static SensedBody CopyBody(PoseLandmarkerResult result)
         {
             if(result.poseLandmarks==null||result.poseWorldLandmarks==null||
                 result.poseLandmarks.Count==0||result.poseWorldLandmarks.Count==0)return null;
@@ -158,7 +158,7 @@ namespace Vurst.Sensing
             return new SensedBody(imagePoints,worldPoints);
         }
 
-        static unsafe void CopyUpright(CameraFrame input,NativeArray<byte> pixels,int outputWidth,int outputHeight)
+        internal static unsafe void CopyUpright(CameraFrame input,NativeArray<byte> pixels,int outputWidth,int outputHeight)
         {
             var destination=new Span<byte>(NativeArrayUnsafeUtility.GetUnsafePtr(pixels),pixels.Length);
             var rgba=input.Rgba;
